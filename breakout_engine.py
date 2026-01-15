@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 import time
@@ -43,8 +42,7 @@ class _OrderWorker:
 
 class BreakoutEngine:
     """
-    Breakout Engine (Bull/Bear) — Dhan Orders
-
+    Breakout Engine (Bull/Bear) — Dhan Order
     - run() is tick-fast
     - on_candle_close() is called by main.py candle worker
     - Redis reservations unchanged, but moved off the trigger hot-path
@@ -256,6 +254,16 @@ class BreakoutEngine:
     ) -> None:
         """
         Sets TRIGGER_WATCH and stores precomputed values for low-latency open_trade().
+
+        NEW extended-candle SL logic (4 cases):
+        1) candle_size_pct <= 0.5:
+           bull SL=candle low, bear SL=candle high
+        2) size>0.5 and gap<0.3%:
+           SL fixed 0.3% (computed at entry time)
+        3) size>0.5 and 0.3%<gap<=0.5%:
+           bull SL=PDH, bear SL=PDL
+        4) size>0.5 and gap>0.5%:
+           SL fixed 0.5% (computed at entry time)  ✅ earlier ignored, now TRADE
         """
         stock["brk_status"] = "TRIGGER_WATCH"
         stock["brk_side_latch"] = side
@@ -268,30 +276,51 @@ class BreakoutEngine:
         stock["brk_scan_seen_ts"] = None
         stock["brk_scan_seen_time"] = None
 
-        # Precompute SL anchor from trigger candle + pdh/pdl logic (same logic as open_trade did)
         tc_high = float(candle.get("high", 0) or 0.0)
         tc_low = float(candle.get("low", 0) or 0.0)
         tc_close = float(candle.get("close", 0) or 0.0) or float(close)
 
-        range_pct = ((tc_high - tc_low) / tc_close) * 100.0 if tc_close > 0 else 0.0
+        candle_size_pct = ((tc_high - tc_low) / tc_close) * 100.0 if tc_close > 0 else 0.0
 
-        if range_pct <= 0.5:
+        # We precompute either:
+        # - an absolute SL price (brk_pre_sl_px), or
+        # - a fixed SL percent (brk_pre_sl_fixed_pct: 0.003 / 0.005) computed at ENTRY time.
+        sl_px = 0.0
+        sl_fixed_pct = 0.0
+
+        if candle_size_pct <= 0.5:
+            # Case 1
             sl_px = tc_low if side == "bull" else tc_high
         else:
-            sl_px = 0.0
-            # entry unknown at candle close; we keep “anchor” rules same, fallback later if needed
+            # Extended cases (2/3/4)
             if side == "bull" and pdh > 0:
-                sl_px = pdh
+                gap_pct = ((tc_high - pdh) / pdh) * 100.0
+                if gap_pct < 0.3:
+                    sl_fixed_pct = 0.003  # Case 2
+                elif gap_pct <= 0.5:
+                    sl_px = pdh           # Case 3
+                else:
+                    sl_fixed_pct = 0.005  # Case 4 (NEW: trade, fixed 0.5%)
             elif side == "bear" and pdl > 0:
-                sl_px = pdl
-            if sl_px <= 0.0:
+                gap_pct = ((pdl - tc_low) / pdl) * 100.0
+                if gap_pct < 0.3:
+                    sl_fixed_pct = 0.003  # Case 2
+                elif gap_pct <= 0.5:
+                    sl_px = pdl           # Case 3
+                else:
+                    sl_fixed_pct = 0.005  # Case 4 (NEW)
+            else:
+                # fallback if pdh/pdl missing (shouldn't happen due to earlier checks)
                 sl_px = tc_low if side == "bull" else tc_high
 
+        if sl_px <= 0.0 and sl_fixed_pct <= 0.0:
+            sl_px = tc_low if side == "bull" else tc_high
+
         stock["brk_pre_sl_px"] = float(sl_px) if sl_px > 0 else 0.0
+        stock["brk_pre_sl_fixed_pct"] = float(sl_fixed_pct) if sl_fixed_pct > 0 else 0.0
 
         # Precompute RR/TSL parsing once
-        # (keeps same parsing behavior as before)
-        cfg = (stock.get("brk_pre_cfg") or {})  # may be set by _reserve_for_watch
+        cfg = (stock.get("brk_pre_cfg") or {})
         try:
             rr_val = float(str(cfg.get("risk_reward", "1:2")).split(":")[-1])
         except Exception:
@@ -315,11 +344,10 @@ class BreakoutEngine:
         Rollback happens on expiry/reset or order failure.
         """
         cfg = state["config"].get(side_key, {}) or {}
-        stock["brk_pre_cfg"] = cfg  # used by precompute above
+        stock["brk_pre_cfg"] = cfg
 
         side_limit = int(cfg.get("total_trades", 5) or 5)
 
-        # If already reserved (shouldn't happen normally), don't double-reserve
         if bool(stock.get("brk_reserved_watch")):
             return True
 
@@ -337,8 +365,7 @@ class BreakoutEngine:
             stock["brk_reserved_side"] = side_key
             stock["brk_reserved_symbol"] = symbol
             return True
-        except Exception as e:
-            # best-effort rollback if side reserved but symbol failed mid-way
+        except Exception:
             try:
                 await TradeControl.rollback_side_trade(side_key)
             except Exception:
@@ -417,7 +444,6 @@ class BreakoutEngine:
             BreakoutEngine._reset_waiting(stock)
             return
 
-        # Gate again (cheap)
         if not bool(state["engine_live"].get(side_key, True)):
             await BreakoutEngine._rollback_watch_reservations(stock)
             BreakoutEngine._reset_waiting(stock)
@@ -436,7 +462,6 @@ class BreakoutEngine:
             BreakoutEngine._reset_waiting(stock)
             return
 
-        # If watch reservations were not taken at candle close (older flow), take them here (fallback)
         if not bool(stock.get("brk_reserved_watch")):
             reserved = await BreakoutEngine._reserve_for_watch(stock, state, side_key, symbol)
             if not reserved:
@@ -445,7 +470,6 @@ class BreakoutEngine:
 
         txn_type = dhan.BUY if side_key == "bull" else dhan.SELL
 
-        # PRECOMPUTED values from candle close
         trig_candle = stock.get("brk_trigger_candle") or {}
         entry = float(ltp or 0.0)
 
@@ -453,25 +477,50 @@ class BreakoutEngine:
         tc_low = float(trig_candle.get("low", 0) or 0.0)
         tc_close = float(trig_candle.get("close", 0) or 0.0) or entry
 
-        # Use precomputed SL anchor but keep the same fallbacks as before
+        # NEW: use either precomputed absolute SL OR fixed percent SL
+        sl_fixed_pct = float(stock.get("brk_pre_sl_fixed_pct", 0.0) or 0.0)
         sl_px = float(stock.get("brk_pre_sl_px", 0.0) or 0.0)
+
+        if sl_fixed_pct > 0.0:
+            # Case 2 or Case 4: fixed percent SL relative to ENTRY
+            if side_key == "bull":
+                sl_px = round(entry * (1.0 - sl_fixed_pct), 2)
+            else:
+                sl_px = round(entry * (1.0 + sl_fixed_pct), 2)
+
+        # fallback recompute if still not valid
         if sl_px <= 0.0:
-            # fallback to original logic
-            range_pct = ((tc_high - tc_low) / tc_close) * 100.0 if tc_close > 0 else 0.0
+            candle_size_pct = ((tc_high - tc_low) / tc_close) * 100.0 if tc_close > 0 else 0.0
             pdh = float(stock.get("pdh", 0) or 0.0)
             pdl = float(stock.get("pdl", 0) or 0.0)
-            if range_pct <= 0.5:
+
+            if candle_size_pct <= 0.5:
                 sl_px = tc_low if side_key == "bull" else tc_high
             else:
-                sl_px = 0.0
-                if side_key == "bull" and pdh > 0 and pdh < entry:
-                    sl_px = pdh
-                elif side_key == "bear" and pdl > 0 and pdl > entry:
-                    sl_px = pdl
-                if sl_px <= 0:
+                if side_key == "bull" and pdh > 0:
+                    gap_pct = ((tc_high - pdh) / pdh) * 100.0
+                    if gap_pct < 0.3:
+                        sl_px = round(entry * 0.997, 2)
+                    elif gap_pct <= 0.5:
+                        sl_px = pdh
+                    else:
+                        sl_px = round(entry * 0.995, 2)
+                elif side_key == "bear" and pdl > 0:
+                    gap_pct = ((pdl - tc_low) / pdl) * 100.0
+                    if gap_pct < 0.3:
+                        sl_px = round(entry * 1.003, 2)
+                    elif gap_pct <= 0.5:
+                        sl_px = pdl
+                    else:
+                        sl_px = round(entry * 1.005, 2)
+                else:
                     sl_px = tc_low if side_key == "bull" else tc_high
-                if sl_px <= 0:
-                    sl_px = round(entry * (0.995 if side_key == "bull" else 1.005), 2)
+
+        # final safety clamp: SL must be on correct side of entry
+        if side_key == "bull" and sl_px >= entry:
+            sl_px = round(entry * 0.999, 2)
+        if side_key == "bear" and sl_px <= entry:
+            sl_px = round(entry * 1.001, 2)
 
         risk_per_share = abs(entry - sl_px)
         risk_amount = float(stock.get("brk_pre_risk_amount", cfg.get("risk_trade_1", 2000)) or 2000.0)
@@ -486,6 +535,8 @@ class BreakoutEngine:
         tsl_ratio = float(stock.get("brk_pre_tsl_ratio", 1.5) or 1.5)
 
         target = round(entry + (risk_per_share * rr_val), 2) if side_key == "bull" else round(entry - (risk_per_share * rr_val), 2)
+
+        # ✅ This is your "TSL trigger distance" (profit needed to move SL to COST)
         trail_step = float(risk_per_share * tsl_ratio) if tsl_ratio > 0 else float(risk_per_share)
 
         security_id = str(int(stock.get("security_id") or stock.get("token") or 0))
@@ -532,10 +583,15 @@ class BreakoutEngine:
                 "entry_time": datetime.now(IST).strftime("%H:%M:%S"),
 
                 "init_risk": float(risk_per_share),
+
+                # ✅ store trigger distance for continuous trailing
                 "trail_step": float(trail_step),
 
                 "rr_val": float(rr_val),
                 "tsl_ratio": float(tsl_ratio),
+
+                # ✅ trailing state
+                "tsl_cost_done": False,   # becomes True after first move-to-cost
             }
 
             state["trades"][side_key].append(trade)
@@ -544,7 +600,6 @@ class BreakoutEngine:
             stock["brk_active_trade"] = trade
             stock["brk_side_latch"] = side_key
 
-            # Clear trigger + watch-only caches
             stock.pop("brk_trigger_px", None)
             stock["brk_trigger_set_ts"] = None
             stock["brk_scan_seen_ts"] = None
@@ -552,12 +607,12 @@ class BreakoutEngine:
 
             stock.pop("brk_pre_cfg", None)
             stock.pop("brk_pre_sl_px", None)
+            stock.pop("brk_pre_sl_fixed_pct", None)
             stock.pop("brk_pre_rr_val", None)
             stock.pop("brk_pre_tsl_ratio", None)
             stock.pop("brk_pre_risk_amount", None)
             stock.pop("brk_pre_side_limit", None)
 
-            # We consumed the reservation now; don't rollback it later
             stock["brk_reserved_watch"] = False
             stock.pop("brk_reserved_side", None)
             stock.pop("brk_reserved_symbol", None)
@@ -569,9 +624,6 @@ class BreakoutEngine:
 
     @staticmethod
     async def _place_order(dhan: Any, **kwargs: Any) -> Any:
-        """
-        Place order using persistent worker thread.
-        """
         worker = BreakoutEngine._get_order_worker()
         fut = worker.submit(dhan.place_order, **kwargs)
         return await fut
@@ -638,7 +690,8 @@ class BreakoutEngine:
             await BreakoutEngine.close_position(stock, state, "SL")
             return
 
-        new_sl = BreakoutEngine._step_trail_sl(trade, float(ltp), is_bull)
+        # ✅ NEW: continuous trailing SL logic (cost after trigger, then 1:1 continuous)
+        new_sl = BreakoutEngine._continuous_trail_sl(trade, float(ltp), is_bull)
         if new_sl is not None:
             cur = float(trade.get("sl_price", 0) or 0)
             if is_bull and new_sl > cur:
@@ -651,23 +704,47 @@ class BreakoutEngine:
             state["manual_exits"].remove(symbol)
 
     @staticmethod
-    def _step_trail_sl(trade: dict, ltp: float, is_bull: bool) -> Optional[float]:
+    def _continuous_trail_sl(trade: dict, ltp: float, is_bull: bool) -> Optional[float]:
+        """
+        Desired behavior:
+
+        1) Wait until profit reaches "trail_step" (trigger distance):
+           trail_step = init_risk * tsl_ratio  (from frontend)
+
+        2) When trigger reached:
+           SL moves to COST (entry) once
+
+        3) After cost:
+           Continuous 1:1 trailing for every paisa in favor:
+           - Bull:  SL = entry + max(0, profit - trail_step)
+           - Bear:  SL = entry - max(0, profit - trail_step)
+        """
         entry = float(trade.get("entry_price", 0) or 0)
-        init_risk = float(trade.get("init_risk", 0) or 0)
         step = float(trade.get("trail_step", 0) or 0)
 
-        if entry <= 0 or init_risk <= 0 or step <= 0:
+        if entry <= 0 or step <= 0:
             return None
 
         profit = (ltp - entry) if is_bull else (entry - ltp)
         if profit <= 0:
             return None
 
-        k = int(profit // step)
-        if k < 1:
+        # not yet reached the trigger => do nothing
+        if profit < step:
             return None
 
-        desired = entry + ((k - 1) * step) if is_bull else entry - ((k - 1) * step)
+        # mark cost done once the trigger is reached
+        if not bool(trade.get("tsl_cost_done", False)):
+            trade["tsl_cost_done"] = True
+
+        # continuous (cost first, then 1:1)
+        extra = max(0.0, profit - step)
+
+        if is_bull:
+            desired = entry + extra
+        else:
+            desired = entry - extra
+
         return round(desired, 2)
 
     @staticmethod
@@ -732,14 +809,13 @@ class BreakoutEngine:
         stock["brk_scan_vol"] = 0
         stock["brk_scan_reason"] = None
 
-        # clear watch reservations flags (actual rollback done by caller async)
         stock.pop("brk_reserved_watch", None)
         stock.pop("brk_reserved_side", None)
         stock.pop("brk_reserved_symbol", None)
 
-        # clear precomputed keys
         stock.pop("brk_pre_cfg", None)
         stock.pop("brk_pre_sl_px", None)
+        stock.pop("brk_pre_sl_fixed_pct", None)
         stock.pop("brk_pre_rr_val", None)
         stock.pop("brk_pre_tsl_ratio", None)
         stock.pop("brk_pre_risk_amount", None)
@@ -772,19 +848,25 @@ class BreakoutEngine:
 
     @staticmethod
     def _range_gate_ok(side: str, high: float, low: float, close: float, *, pdh: float, pdl: float) -> bool:
+        """
+        Earlier behavior:
+          - if candle range > 0.5%, you rejected trades when gap > 0.5%
+
+        NEW behavior:
+          - Do NOT reject gap > 0.5% anymore (because now we trade with fixed 0.5% SL)
+          - Keep only sanity checks.
+        """
         if close <= 0:
             return False
+
         range_pct = ((high - low) / close) * 100.0
         if range_pct <= 0.5:
             return True
+
+        # Extended candle: allow trades (SL logic handles 0.3/PDH/0.5 etc.)
         if side == "bull":
-            if pdh <= 0:
-                return False
-            gap_pct = ((high - pdh) / pdh) * 100.0
-            return gap_pct <= 0.5
+            return pdh > 0
         if side == "bear":
-            if pdl <= 0:
-                return False
-            gap_pct = ((pdl - low) / pdl) * 100.0
-            return gap_pct <= 0.5
+            return pdl > 0
+
         return False

@@ -1,8 +1,8 @@
-# momentum_engine.py (ULL-optimized, synced with main.py candle format)
+# momentum_engine.py (ULL-optimized, synced with main.py candle format + redis_manager.py)
 import asyncio
 import logging
 import time
-from datetime import datetime, time as dtime, date as ddate
+from datetime import datetime, time as dtime
 from math import floor
 from typing import Optional, Tuple, Any, Dict
 from queue import SimpleQueue
@@ -13,6 +13,18 @@ from redis_manager import TradeControl
 
 logger = logging.getLogger("Nexus_Momentum")
 IST = pytz.timezone("Asia/Kolkata")
+
+
+def _candle_size_pct(candle: dict) -> float:
+    try:
+        h = float(candle.get("high", 0) or 0.0)
+        l = float(candle.get("low", 0) or 0.0)
+        c = float(candle.get("close", 0) or 0.0)
+        if c <= 0:
+            return 0.0
+        return round(((h - l) / c) * 100.0, 4)
+    except Exception:
+        return 0.0
 
 
 class _OrderWorker:
@@ -43,21 +55,22 @@ class _OrderWorker:
 
 class MomentumEngine:
     """
-    Momentum Engine — DHAN integration (architecture intact, low-latency hot path)
+    Momentum Engine — DHAN integration (architecture intact, ULL)
 
     ✅ Synced with main.py:
       - expects candle["bucket_epoch"] (epoch seconds bucket start)
-      - uses state["stocks"][token] dict
+      - candle has open/high/low/close/volume
+      - state["stocks"][token] dict
+      - uses redis_manager.TradeControl
 
     ✅ Low latency:
-      - run() never awaits order/redis; schedules async tasks (OPENING/CLOSING)
+      - run() is tick-fast
+      - open_trade/close_position executed in tasks
       - persistent order worker thread (no asyncio.to_thread per order)
       - cached trade-window parsing
 
-    ✅ Dependencies intact:
-      - TradeControl reserve/rollback/release
-      - dhan.place_order
-      - trade dict schema matches your order-update recompute logic
+    ✅ UI helpers:
+      - stores first candle size% in scan + trade
     """
 
     EXIT_BUFFER_PCT = 0.0001
@@ -65,7 +78,7 @@ class MomentumEngine:
 
     DEFAULT_SL_PCT = 0.005  # 0.5%
     FIRST_CANDLE_TIME = dtime(9, 15)
-    TRIGGER_VALID_SECONDS = 6 * 60  # optional TTL for trigger watch
+    TRIGGER_VALID_SECONDS = 6 * 60
 
     _order_worker: Optional[_OrderWorker] = None
     _tw_cache: Dict[Tuple[str, str], Tuple[Any, Any]] = {}
@@ -98,11 +111,10 @@ class MomentumEngine:
 
         # Always monitor open trade (even if toggle off)
         if mom_status == "OPEN":
-            # monitor may schedule exit; keep it tick-fast
             await MomentumEngine.monitor_active_trade(stock, px, state)
             return
 
-        # OPENING/CLOSING are inflight; don't do anything else
+        # OPENING/CLOSING are inflight
         if mom_status in ("OPENING", "CLOSING"):
             return
 
@@ -110,11 +122,11 @@ class MomentumEngine:
         if stock.get("mom_skip_today") is True:
             return
 
-        # Trigger watch => break FIRST candle high/low
+        # Need trigger watch
         if mom_status != "TRIGGER_WATCH":
             return
 
-        # TTL check (cheap)
+        # TTL check
         set_ts = int(stock.get("mom_trigger_set_ts") or 0)
         if set_ts:
             now_ts = int(time.time())
@@ -146,7 +158,6 @@ class MomentumEngine:
             if not in_bull_window:
                 return
 
-            # schedule entry task (no blocking in dispatcher)
             stock["mom_status"] = "OPENING"
             stock["mom_side_latch"] = "mom_bull"
             asyncio.create_task(MomentumEngine.open_trade(stock, px, state, "mom_bull"))
@@ -187,18 +198,23 @@ class MomentumEngine:
         if str(stock.get("mom_first_day") or "") == today_str:
             return
 
-        # ---- SYNC WITH main.py ----
         # main.py sends bucket_epoch (start epoch seconds)
         bucket_epoch = int(candle.get("bucket_epoch") or 0)
         if bucket_epoch <= 0:
             return
 
         # Confirm this candle is the FIRST candle bucket (09:15 IST) of today
-        # Compute today's 09:15 bucket epoch in IST
         dt_today = datetime.now(IST).date()
-        dt_first = IST.localize(datetime(dt_today.year, dt_today.month, dt_today.day,
-                                        MomentumEngine.FIRST_CANDLE_TIME.hour,
-                                        MomentumEngine.FIRST_CANDLE_TIME.minute, 0))
+        dt_first = IST.localize(
+            datetime(
+                dt_today.year,
+                dt_today.month,
+                dt_today.day,
+                MomentumEngine.FIRST_CANDLE_TIME.hour,
+                MomentumEngine.FIRST_CANDLE_TIME.minute,
+                0,
+            )
+        )
         first_bucket_epoch = int(dt_first.timestamp())
 
         if bucket_epoch != first_bucket_epoch:
@@ -214,10 +230,10 @@ class MomentumEngine:
 
         prev_close = float(stock.get("prev_close", 0) or 0.0)
         if prev_close <= 0.0:
-            # You should load prev_close into ENGINE_STATE["stocks"] at startup (see main.py patch below)
+            # main.py should load prev_close into ENGINE_STATE["stocks"] at startup
             return
 
-        # Gap filter
+        # Gap filter (based on close vs prev close)
         gap_pct = abs((close - prev_close) / prev_close) * 100.0
         if gap_pct > 3.0:
             stock["mom_first_day"] = today_str
@@ -250,7 +266,7 @@ class MomentumEngine:
             stock["mom_skip_reason"] = f"Matrix fail: {detail}"
             return
 
-        # Optional: reserve SYMBOL now (off hot path). Side reserve happens in async open_trade task.
+        # Reserve SYMBOL now (off hot path). Side reserve happens in async open_trade task.
         reserved = await MomentumEngine._reserve_symbol_for_watch(symbol, stock)
         if not reserved:
             stock["mom_first_day"] = today_str
@@ -261,6 +277,8 @@ class MomentumEngine:
         # Store first candle triggers
         stock["mom_first_day"] = today_str
         stock["mom_first_candle"] = dict(candle)
+        stock["mom_first_candle_size_pct"] = _candle_size_pct(candle)
+
         stock["mom_trigger_high"] = float(high)
         stock["mom_trigger_low"] = float(low)
         stock["mom_trigger_set_ts"] = int(time.time())
@@ -268,7 +286,9 @@ class MomentumEngine:
         stock["mom_status"] = "TRIGGER_WATCH"
 
         stock["mom_scan_vol"] = int(c_vol)
-        stock["mom_scan_reason"] = f"First 1m breakout watch | gap={gap_pct:.2f}% | {detail}"
+        stock["mom_scan_reason"] = (
+            f"First 1m breakout watch | gap={gap_pct:.2f}% | size={stock['mom_first_candle_size_pct']:.4f}% | {detail}"
+        )
         stock["mom_scan_seen_ts"] = None
         stock["mom_scan_seen_time"] = None
 
@@ -342,7 +362,7 @@ class MomentumEngine:
 
     @staticmethod
     async def _rollback_watch_reservations(stock: dict) -> None:
-        symbol = stock.get("mom_reserved_symbol") or ""
+        symbol = (stock.get("mom_reserved_symbol") or "").strip().upper()
         if symbol and bool(stock.get("mom_reserved_symbol_watch")):
             try:
                 await TradeControl.rollback_symbol_trade(symbol)
@@ -387,14 +407,14 @@ class MomentumEngine:
 
         txn_type = dhan.BUY if side_key == "mom_bull" else dhan.SELL
 
-        # Reserve side trade HERE (async task, not in tick dispatcher lock)
+        # Reserve side trade HERE (async task)
         side_limit = int(cfg.get("total_trades", 5) or 5)
         if not await TradeControl.reserve_side_trade(side_key, side_limit):
             await MomentumEngine._rollback_watch_reservations(stock)
             MomentumEngine._reset_waiting(stock)
             return
 
-        # Ensure symbol lock exists (if watch reserve was not taken, take now)
+        # Ensure symbol lock exists
         if not bool(stock.get("mom_reserved_symbol_watch")):
             ok_sym = await MomentumEngine._reserve_symbol_for_watch(symbol, stock)
             if not ok_sym:
@@ -416,6 +436,7 @@ class MomentumEngine:
         risk_amount = float(cfg.get("risk_trade_1", 2000) or 2000.0)
         qty = floor(risk_amount / risk_per_share) if risk_per_share > 0 else 0
 
+        # optional max qty
         try:
             max_qty = int(cfg.get("max_qty", 0) or 0)
         except Exception:
@@ -429,7 +450,7 @@ class MomentumEngine:
             MomentumEngine._reset_waiting(stock)
             return
 
-        # RR / trailing ratios (stored; main.py OrderUpdate recompute uses these)
+        # RR / trailing ratios
         try:
             rr_val = float(str(cfg.get("risk_reward", "1:2")).split(":")[-1])
         except Exception:
@@ -451,6 +472,10 @@ class MomentumEngine:
             return
 
         exchange_segment = cfg.get("exchange_segment") or dhan.NSE
+
+        # UI candle size (first candle)
+        first_candle = stock.get("mom_first_candle") or {}
+        first_candle_size_pct = float(stock.get("mom_first_candle_size_pct") or _candle_size_pct(first_candle))
 
         try:
             resp = await MomentumEngine._place_order(
@@ -475,7 +500,7 @@ class MomentumEngine:
                 "security_id": int(security_id),
                 "qty": int(qty),
 
-                "entry_price": float(entry),      # will be overwritten by executed avg price later
+                "entry_price": float(entry),       # overwritten later by executed avg price
                 "entry_exec_price": None,
 
                 "sl_price": float(sl_px),
@@ -495,6 +520,9 @@ class MomentumEngine:
                 "tsl_ratio": float(tsl_ratio),
 
                 "sl_pct": float(sl_pct),
+
+                # ✅ UI
+                "first_candle_size_pct": float(first_candle_size_pct),
             }
 
             state.setdefault("trades", {}).setdefault(side_key, [])
@@ -504,7 +532,7 @@ class MomentumEngine:
             stock["mom_active_trade"] = trade
             stock["mom_side_latch"] = side_key
 
-            # consume watch symbol reservation (trade is open now; release happens on close_position)
+            # consume watch symbol reservation (release happens on close_position)
             stock.pop("mom_reserved_symbol_watch", None)
             stock.pop("mom_reserved_symbol", None)
 
@@ -512,7 +540,6 @@ class MomentumEngine:
             stock["mom_scan_seen_time"] = None
 
         except Exception:
-            # rollback reservations
             await MomentumEngine._rollback_watch_reservations(stock)
             try:
                 await TradeControl.rollback_side_trade(side_key)
@@ -603,7 +630,10 @@ class MomentumEngine:
         symbol = (stock.get("symbol") or "").strip().upper()
         if symbol and symbol in state.get("manual_exits", set()):
             stock["mom_status"] = "CLOSING"
-            state["manual_exits"].remove(symbol)
+            try:
+                state["manual_exits"].remove(symbol)
+            except Exception:
+                pass
             asyncio.create_task(MomentumEngine.close_position(stock, state, "MANUAL"))
 
     @staticmethod
@@ -689,6 +719,10 @@ class MomentumEngine:
         stock.pop("mom_trigger_high", None)
         stock.pop("mom_trigger_low", None)
         stock.pop("mom_trigger_set_ts", None)
+
+        # keep first candle snapshot for UI (optional), but clear size if you want:
+        # stock.pop("mom_first_candle", None)
+        # stock.pop("mom_first_candle_size_pct", None)
 
         # clear watch reservation flags (actual rollback is explicit)
         stock.pop("mom_reserved_symbol_watch", None)

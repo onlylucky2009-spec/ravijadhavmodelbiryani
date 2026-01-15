@@ -14,6 +14,10 @@ What this version fixes / improves:
    - Redis (nexus:config:api_key + nexus:auth:access_token or nexus:config:api_secret)
    - OR environment variables fallback (DHAN_CLIENT_ID / DHAN_ACCESS_TOKEN)
 
+NEW ADDITION:
+✅ PDH-PDL GAP FILTER:
+   - If (PDH - PDL)/PDL * 100 > MAX_PDH_PDL_GAP_PCT (default 2.0), stock is FILTERED
+
 USAGE (Heroku dyno):
   python sync_market_data.py
 
@@ -113,11 +117,11 @@ def _has_redis_url() -> bool:
 # -----------------------------
 # DEFAULT FILTERS / TUNING (overridable by env)
 # -----------------------------
-MIN_VOL_SMA = int(os.getenv("MIN_VOL_SMA", "1000"))
-MAX_CONCURRENCY = int(os.getenv("SYNC_CONCURRENCY", "3"))
-MIN_REQ_INTERVAL_SEC = float(os.getenv("SYNC_MIN_REQ_INTERVAL_SEC", "0.60"))
-REQ_SLEEP = float(os.getenv("SYNC_SLEEP_SEC", "0.05"))
-HIST_LOOKBACK_DAYS = int(os.getenv("HIST_LOOKBACK_DAYS", "20"))  # keep >= 10
+MIN_VOL_SMA = int(os.getenv("MIN_VOL_SMA", "500"))
+MAX_CONCURRENCY = int(os.getenv("SYNC_CONCURRENCY", "20"))
+MIN_REQ_INTERVAL_SEC = float(os.getenv("SYNC_MIN_REQ_INTERVAL_SEC", "0.30"))
+REQ_SLEEP = float(os.getenv("SYNC_SLEEP_SEC", "0.2"))
+HIST_LOOKBACK_DAYS = int(os.getenv("HIST_LOOKBACK_DAYS", "10"))  # keep >= 10
 EXCHANGE_SEGMENT = os.getenv("DHAN_EXCHANGE_SEGMENT", "NSE_EQ")
 INSTRUMENT = os.getenv("DHAN_INSTRUMENT", "EQUITY")
 PROGRESS_EVERY = int(os.getenv("SYNC_PROGRESS_EVERY", "25"))
@@ -126,6 +130,9 @@ KEEP_OLD_ON_ERROR = os.getenv("SYNC_KEEP_OLD_ON_ERROR", "1") == "1"
 MAX_RETRIES = int(os.getenv("SYNC_MAX_RETRIES", "6"))
 BACKOFF_BASE = float(os.getenv("SYNC_BACKOFF_BASE", "0.8"))
 BACKOFF_MAX = float(os.getenv("SYNC_BACKOFF_MAX", "20.0"))
+
+# ✅ NEW: PDH-PDL max gap %
+MAX_PDH_PDL_GAP_PCT = float(os.getenv("MAX_PDH_PDL_GAP_PCT", "5"))
 
 DHAN_INSTRUMENT_URLS = [
     os.getenv("DHAN_INSTRUMENTS_URL", "").strip(),
@@ -143,99 +150,149 @@ DHAN_BASE = os.getenv("DHAN_BASE_URL", "https://api.dhan.co")
 # IMPORTANT: keep your mapping exactly as-is.
 # You can paste the full 1490 symbol dict here.
 STOCK_INDEX_MAPPING = {
+
     'MRF': 'NIFTY 500',
+    'PAGEIND': 'NIFTY 500',
+    'BOSCHLTD': 'NIFTY 500',
     '3MINDIA': 'NIFTY 500',
     'HONAUT': 'NIFTY 500',
     'ABBOTINDIA': 'NIFTY 500',
+    'SHREECEM': 'NIFTY 500',
     'JSWHL': 'NIFTY 500',
     'POWERINDIA': 'NIFTY 500',
     'PTCIL': 'NIFTY 500',
     'FORCEMOT': 'NIFTY 500',
+    'MARUTI': 'NIFTY 500',
     'NEULANDLAB': 'NIFTY 500',
     'LMW': 'NIFTY 500',
     'TVSHLTD': 'NIFTY 500',
     'MAHSCOOTER': 'NIFTY 500',
     'ZFCVINDIA': 'NIFTY 500',
+    'DIXON': 'NIFTY 500',
     'PGHH': 'NIFTY 500',
+    'SOLARINDS': 'NIFTY 500',
+    'ULTRACEMCO': 'NIFTY 500',
     'BAJAJHLDNG': 'NIFTY 500',
+    'MCX': 'NIFTY 500',
     'DYNAMATECH': 'NIFTY 500',
     'ASTRAZEN': 'NIFTY 500',
     'APARINDS': 'NIFTY 500',
+    'BAJAJ-AUTO': 'NIFTY 500',
     'GILLETTE': 'NIFTY 500',
     'WENDT': 'NIFTY 500',
     'TASTYBITE': 'NIFTY 500',
     'VOLTAMP': 'NIFTY 500',
+    'OFSS': 'NIFTY 500',
+    'NUVAMA': 'NIFTY 500',
+    'POLYCAB': 'NIFTY 500',
+    'EICHERMOT': 'NIFTY 500',
+    'APOLLOHOSP': 'NIFTY 500',
     'CRAFTSMAN': 'NIFTY 500',
     'NSIL': 'NIFTY 500',
+    'AMBER': 'NIFTY 500',
+    'DIVISLAB': 'NIFTY 500',
+    'PERSISTENT': 'NIFTY 500',
+    'LTIM': 'NIFTY 500',
     'ESABINDIA': 'NIFTY 500',
     'NAVINFLUOR': 'NIFTY 500',
     'ICRA': 'NIFTY 500',
     'LINDEINDIA': 'NIFTY 500',
+    'HEROMOTOCO': 'NIFTY 500',
     'ATUL': 'NIFTY 500',
+    'BRITANNIA': 'NIFTY 500',
     'VSTTILLERS': 'NIFTY 500',
     'JKCEMENT': 'NIFTY 500',
+    'ALKEM': 'NIFTY 500',
     'PGHL': 'NIFTY 500',
     'LUMAXIND': 'NIFTY 500',
     'BLUEDART': 'NIFTY 500',
+    'ABB': 'NIFTY 500',
     'CERA': 'NIFTY 500',
     'PILANIINVS': 'NIFTY 500',
     'FOSECOIND': 'NIFTY 500',
     'VADILALIND': 'NIFTY 500',
+    'TATAELXSI': 'NIFTY 500',
     'KICL': 'NIFTY 500',
     'PFIZER': 'NIFTY 500',
+    'INDIGO': 'NIFTY 500',
     'SUNDARMFIN': 'NIFTY 500',
     'ORISSAMINE': 'NIFTY 500',
     'LTTS': 'NIFTY 500',
     'SANOFICONR': 'NIFTY 500',
+    'CUMMINSIND': 'NIFTY 500',
     'CRISIL': 'NIFTY 500',
     'ECLERX': 'NIFTY 500',
     'FINEORG': 'NIFTY 500',
     'BAYERCROP': 'NIFTY 500',
+    'HAL': 'NIFTY 500',
     'TVSSRICHAK': 'NIFTY 500',
+    'KAYNES': 'NIFTY 500',
     'SANOFI': 'NIFTY 500',
+    'TRENT': 'NIFTY 500',
+    'LT': 'NIFTY 500',
+    'KEI': 'NIFTY 500',
     'SHILCTECH': 'NIFTY 500',
     'BASF': 'NIFTY 500',
+    'TITAN': 'NIFTY 500',
     'KINGFA': 'NIFTY 500',
+    'DMART': 'NIFTY 500',
+    'MUTHOOTFIN': 'NIFTY 500',
     'SCHAEFFLER': 'NIFTY 500',
+    'TORNTPHARM': 'NIFTY 500',
     'SMLMAH': 'NIFTY 500',
     'AIAENG': 'NIFTY 500',
     'CEATLTD': 'NIFTY 500',
     'SWARAJENG': 'NIFTY 500',
     'GRWRHITECH': 'NIFTY 500',
+    'M&M': 'NIFTY 500',
     'ESCORTS': 'NIFTY 500',
+    'TVSMOTOR': 'NIFTY 500',
     'BANARISUG': 'NIFTY 500',
     'AKZOINDIA': 'NIFTY 500',
     'INGERRAND': 'NIFTY 500',
     'VHL': 'NIFTY 500',
     'FLUOROCHEM': 'NIFTY 500',
+    'PIIND': 'NIFTY 500',
     'KIRLOSIND': 'NIFTY 500',
     'KMEW': 'NIFTY 500',
     'RADICO': 'NIFTY 500',
+    'SUPREMEIND': 'NIFTY 500',
+    'TCS': 'NIFTY 500',
     'NETWEB': 'NIFTY 500',
     'THANGAMAYL': 'NIFTY 500',
+    'SIEMENS': 'NIFTY 500',
     'SHRIPISTON': 'NIFTY 500',
     'PRIVISCL': 'NIFTY 500',
     'TIMKEN': 'NIFTY 500',
     'GVT&D': 'NIFTY 500',
     'ETHOSLTD': 'NIFTY 500',
+    'SRF': 'NIFTY 500',
     'TCPLPACK': 'NIFTY 500',
     'WAAREEENER': 'NIFTY 500',
     'ANANDRATHI': 'NIFTY 500',
     'NDGL': 'NIFTY 500',
+    'MPHASIS': 'NIFTY 500',
     'ENRIN': 'NIFTY 500',
     'LALPATHLAB': 'NIFTY 500',
     'THERMAX': 'NIFTY 500',
     'GODFRYPHLP': 'NIFTY 500',
+    'GRASIM': 'NIFTY 500',
     'BBL': 'NIFTY 500',
+    'ASIANPAINT': 'NIFTY 500',
+    'BSE': 'NIFTY 500',
+    'HDFCAMC': 'NIFTY 500',
     'CARTRADE': 'NIFTY 500',
     'AJANTPHARM': 'NIFTY 500',
     'BHARATRAS': 'NIFTY 500',
+    'TIINDIA': 'NIFTY 500',
     'ENDURANCE': 'NIFTY 500',
     'PRUDENT': 'NIFTY 500',
     'AIIL': 'NIFTY 500',
     'GLAXO': 'NIFTY 500',
+    'ANGELONE': 'NIFTY 500',
     'DATAPATTNS': 'NIFTY 500',
     'DOMS': 'NIFTY 500',
+    'MAZDOCK': 'NIFTY 500',
     'RATNAMANI': 'NIFTY 500',
     'SHAILY': 'NIFTY 500',
     'INTERARCH': 'NIFTY 500',
@@ -251,21 +308,35 @@ STOCK_INDEX_MAPPING = {
     'CENTUM': 'NIFTY 500',
     'FIEMIND': 'NIFTY 500',
     'SAFARI': 'NIFTY 500',
+    'ADANIENT': 'NIFTY 500',
     'NBIFIN': 'NIFTY 500',
+    'HINDUNILVR': 'NIFTY 500',
     'POWERMECH': 'NIFTY 500',
     'INDIAMART': 'NIFTY 500',
     'V2RETAIL': 'NIFTY 500',
     'STYLAMIND': 'NIFTY 500',
     'ANUP': 'NIFTY 500',
     'TIIL': 'NIFTY 500',
+    'MANKIND': 'NIFTY 500',
+    'KOTAKBANK': 'NIFTY 500',
     'MASTEK': 'NIFTY 500',
+    'COLPAL': 'NIFTY 500',
+    'LUPIN': 'NIFTY 500',
     'E2E': 'NIFTY 500',
+    'BHARTIARTL': 'NIFTY 500',
+    'BAJAJFINSV': 'NIFTY 500',
+    'GODREJPROP': 'NIFTY 500',
+    'DALBHARAT': 'NIFTY 500',
     'STYRENIX': 'NIFTY 500',
+    'SBILIFE': 'NIFTY 500',
     'MPSLTD': 'NIFTY 500',
     'GALAXYSURF': 'NIFTY 500',
+    'GLENMARK': 'NIFTY 500',
     'SUMMITSEC': 'NIFTY 500',
     'CAPLIPOINT': 'NIFTY 500',
+    'ICICIGI': 'NIFTY 500',
     'CHOLAHLDNG': 'NIFTY 500',
+    'POLICYBZR': 'NIFTY 500',
     'TEGA': 'NIFTY 500',
     'METROPOLIS': 'NIFTY 500',
     'LGBBROSLTD': 'NIFTY 500',
@@ -273,13 +344,20 @@ STOCK_INDEX_MAPPING = {
     'AUTOAXLES': 'NIFTY 500',
     'NH': 'NIFTY 500',
     'BBTC': 'NIFTY 500',
+    'COFORGE': 'NIFTY 500',
     'GRAVITA': 'NIFTY 500',
     'SKFINDIA': 'NIFTY 500',
     'CIGNITITEC': 'NIFTY 500',
     'TATACOMM': 'NIFTY 500',
     'JBCHEPHARM': 'NIFTY 500',
+    'BLUESTARCO': 'NIFTY 500',
+    'SUNPHARMA': 'NIFTY 500',
     'GRPLTD': 'NIFTY 500',
     'ACC': 'NIFTY 500',
+    'PHOENIXLTD': 'NIFTY 500',
+    'APLAPOLLO': 'NIFTY 500',
+    'CHOLAFIN': 'NIFTY 500',
+    'MFSL': 'NIFTY 500',
     'GKWLIMITED': 'NIFTY 500',
     'SANSERA': 'NIFTY 500',
     'BEML': 'NIFTY 500',
@@ -287,9 +365,12 @@ STOCK_INDEX_MAPPING = {
     'BHARTIHEXA': 'NIFTY 500',
     'GLAND': 'NIFTY 500',
     'ABREL': 'NIFTY 500',
+    'HCLTECH': 'NIFTY 500',
     'ZOTA': 'NIFTY 500',
     'SJS': 'NIFTY 500',
     'ACUTAAS': 'NIFTY 500',
+    'PRESTIGE': 'NIFTY 500',
+    'OBEROIRLTY': 'NIFTY 500',
     'TBOTEK': 'NIFTY 500',
     'UBL': 'NIFTY 500',
     'IKS': 'NIFTY 500',
@@ -305,63 +386,85 @@ STOCK_INDEX_MAPPING = {
     'COCHINSHIP': 'NIFTY 500',
     'INDOTECH': 'NIFTY 500',
     'THEJO': 'NIFTY 500',
+    'INFY': 'NIFTY 500',
     'ALKYLAMINE': 'NIFTY 500',
     'VINATIORGA': 'NIFTY 500',
     'PGIL': 'NIFTY 500',
     'GRINDWELL': 'NIFTY 500',
+    'TECHM': 'NIFTY 500',
     'YASHO': 'NIFTY 500',
     'ERIS': 'NIFTY 500',
     'LGEINDIA': 'NIFTY 500',
     'AAVAS': 'NIFTY 500',
     'BIRLANU': 'NIFTY 500',
+    'RELIANCE': 'NIFTY 500',
     'CPPLUS': 'NIFTY 500',
     'CARERATING': 'NIFTY 500',
     'EIMCOELECO': 'NIFTY 500',
     'DEEPAKNTR': 'NIFTY 500',
     'JINDALPHOT': 'NIFTY 500',
+    'CDSL': 'NIFTY 500',
+    'ADANIPORTS': 'NIFTY 500',
     'PIRAMALFIN': 'NIFTY 500',
+    'CIPLA': 'NIFTY 500',
     'SOLEX': 'NIFTY 500',
     'HIRECT': 'NIFTY 500',
     'ARMANFIN': 'NIFTY 500',
     'LUMAXTECH': 'NIFTY 500',
+    'PIDILITIND': 'NIFTY 500',
     'IPCALAB': 'NIFTY 500',
     'MIDWESTLTD': 'NIFTY 500',
     'PIXTRANS': 'NIFTY 500',
     'NPST': 'NIFTY 500',
     'SOBHA': 'NIFTY 500',
+    'UNITDSPR': 'NIFTY 500',
     'EMCURE': 'NIFTY 500',
     'TATVA': 'NIFTY 500',
     'DPABHUSHAN': 'NIFTY 500',
     'WELINV': 'NIFTY 500',
     'JCHAC': 'NIFTY 500',
+    'BHARATFORG': 'NIFTY 500',
     'RRKABEL': 'NIFTY 500',
     'VENKEYS': 'NIFTY 500',
     'NILKAMAL': 'NIFTY 500',
     'JLHL': 'NIFTY 500',
     'VINDHYATEL': 'NIFTY 500',
+    'ASTRAL': 'NIFTY 500',
     'EPIGRAL': 'NIFTY 500',
+    'BDL': 'NIFTY 500',
+    'HAVELLS': 'NIFTY 500',
     'IMFA': 'NIFTY 500',
     'ZENTEC': 'NIFTY 500',
     'RAINBOW': 'NIFTY 500',
+    'NAUKRI': 'NIFTY 500',
+    'VOLTAS': 'NIFTY 500',
     'CONCORDBIO': 'NIFTY 500',
+    'ICICIBANK': 'NIFTY 500',
     'RANEHOLDIN': 'NIFTY 500',
     'MANORAMA': 'NIFTY 500',
     'WOCKPHARMA': 'NIFTY 500',
     'NGLFINE': 'NIFTY 500',
     'ACCELYA': 'NIFTY 500',
     'ANURAS': 'NIFTY 500',
+    'PAYTM': 'NIFTY 500',
     'POCL': 'NIFTY 500',
+    'TORNTPOWER': 'NIFTY 500',
     'CREDITACC': 'NIFTY 500',
     'LLOYDSME': 'NIFTY 500',
     'TRAVELFOOD': 'NIFTY 500',
+    'AXISBANK': 'NIFTY 500',
+    'DRREDDY': 'NIFTY 500',
     'AMBIKCO': 'NIFTY 500',
     'SUNCLAY': 'NIFTY 500',
     'PUNJABCHEM': 'NIFTY 500',
     'IFBAGRO': 'NIFTY 500',
     'VENUSPIPES': 'NIFTY 500',
+    'UNOMINDA': 'NIFTY 500',
     'WABAG': 'NIFTY 500',
     'DCMSHRIRAM': 'NIFTY 500',
     'NESCO': 'NIFTY 500',
+    'NESTLEIND': 'NIFTY 500',
+    'KPITTECH': 'NIFTY 500',
     'DEEPAKFERT': 'NIFTY 500',
     'INDIGOPNTS': 'NIFTY 500',
     'SASKEN': 'NIFTY 500',
@@ -369,19 +472,25 @@ STOCK_INDEX_MAPPING = {
     'SPECTRUM': 'NIFTY 500',
     'OLECTRA': 'NIFTY 500',
     'DHANUKA': 'NIFTY 500',
+    'AUROPHARMA': 'NIFTY 500',
     'APOLSINHOT': 'NIFTY 500',
     'HOMEFIRST': 'NIFTY 500',
     'KPIL': 'NIFTY 500',
+    'CYIENT': 'NIFTY 500',
     'METROBRAND': 'NIFTY 500',
     'DHUNINV': 'NIFTY 500',
     'GULFOILLUB': 'NIFTY 500',
+    'GODREJCP': 'NIFTY 500',
     'MALLCOM': 'NIFTY 500',
     'MEDANTA': 'NIFTY 500',
     'AURIONPRO': 'NIFTY 500',
+    'TATACONSUM': 'NIFTY 500',
     'UTIAMC': 'NIFTY 500',
     'KIRLOSENG': 'NIFTY 500',
+    '360ONE': 'NIFTY 500',
     'INOXINDIA': 'NIFTY 500',
     'RAYMONDLSL': 'NIFTY 500',
+    'JSWSTEEL': 'NIFTY 500',
     'MGL': 'NIFTY 500',
     'SIGNATURE': 'NIFTY 500',
     'BALAMINES': 'NIFTY 500',
@@ -391,9 +500,11 @@ STOCK_INDEX_MAPPING = {
     'NIBE': 'NIFTY 500',
     'GOODLUCK': 'NIFTY 500',
     'JPOLYINVST': 'NIFTY 500',
+    'LODHA': 'NIFTY 500',
     'NEOGEN': 'NIFTY 500',
     'DIAMONDYD': 'NIFTY 500',
     'JUBLPHARMA': 'NIFTY 500',
+    'MAXHEALTH': 'NIFTY 500',
     'ADOR': 'NIFTY 500',
     'GMMPFAUDLR': 'NIFTY 500',
     'HAPPYFORGE': 'NIFTY 500',
@@ -405,22 +516,29 @@ STOCK_INDEX_MAPPING = {
     'RAMCOCEM': 'NIFTY 500',
     'KAJARIACER': 'NIFTY 500',
     'PVRINOX': 'NIFTY 500',
+    'KFINTECH': 'NIFTY 500',
     'TCI': 'NIFTY 500',
     'RACLGEAR': 'NIFTY 500',
     'KIRLPNU': 'NIFTY 500',
+    'ADANIGREEN': 'NIFTY 500',
     'IMPAL': 'NIFTY 500',
     'EIDPARRY': 'NIFTY 500',
     'DREDGECORP': 'NIFTY 500',
     'INTELLECT': 'NIFTY 500',
+    'JINDALSTEL': 'NIFTY 500',
     'SEAMECLTD': 'NIFTY 500',
     'KERNEX': 'NIFTY 500',
     'GRINFRA': 'NIFTY 500',
     'CCL': 'NIFTY 500',
     'EXPLEOSOL': 'NIFTY 500',
     'HATSUN': 'NIFTY 500',
+    'BAJFINANCE': 'NIFTY 500',
     'GODREJIND': 'NIFTY 500',
     'MACPOWER': 'NIFTY 500',
+    'LAURUSLABS': 'NIFTY 500',
+    'ADANIENSOL': 'NIFTY 500',
     'WEALTH': 'NIFTY 500',
+    'HDFCBANK': 'NIFTY 500',
     'GROBTEA': 'NIFTY 500',
     'GMBREW': 'NIFTY 500',
     'SUDARSCHEM': 'NIFTY 500',
@@ -431,9 +549,11 @@ STOCK_INDEX_MAPPING = {
     'VIJAYA': 'NIFTY 500',
     'DSSL': 'NIFTY 500',
     'KPRMILL': 'NIFTY 500',
+    'AUBANK': 'NIFTY 500',
     'KSCL': 'NIFTY 500',
     'GABRIEL': 'NIFTY 500',
     'XPROINDIA': 'NIFTY 500',
+    'SBIN': 'NIFTY 500',
     'GLOBUSSPR': 'NIFTY 500',
     'BATAINDIA': 'NIFTY 500',
     'ASALCBR': 'NIFTY 500',
@@ -443,10 +563,12 @@ STOCK_INDEX_MAPPING = {
     'WAAREERTL': 'NIFTY 500',
     'MAITHANALL': 'NIFTY 500',
     'UNIMECH': 'NIFTY 500',
+    'PNBHOUSING': 'NIFTY 500',
     'SUNDRMFAST': 'NIFTY 500',
     'ELDEHSG': 'NIFTY 500',
     'ACE': 'NIFTY 500',
     'ARE&M': 'NIFTY 500',
+    'ZYDUSLIFE': 'NIFTY 500',
     'EXCELINDUS': 'NIFTY 500',
     'CARYSIL': 'NIFTY 500',
     'CHENNPETRO': 'NIFTY 500',
@@ -469,10 +591,13 @@ STOCK_INDEX_MAPPING = {
     'STAR': 'NIFTY 500',
     'APLLTD': 'NIFTY 500',
     'CARBORUNIV': 'NIFTY 500',
+    'SBICARD': 'NIFTY 500',
+    'FORTIS': 'NIFTY 500',
     'GANECOS': 'NIFTY 500',
     'AVALON': 'NIFTY 500',
     'NAM-INDIA': 'NIFTY 500',
     'SYMPHONY': 'NIFTY 500',
+    'LICI': 'NIFTY 500',
     'ALLDIGI': 'NIFTY 500',
     'SUBROS': 'NIFTY 500',
     'POKARNA': 'NIFTY 500',
@@ -482,10 +607,13 @@ STOCK_INDEX_MAPPING = {
     'ALICON': 'NIFTY 500',
     'NEWGEN': 'NIFTY 500',
     'IZMO': 'NIFTY 500',
+    'HINDALCO': 'NIFTY 500',
     'ORCHPHARMA': 'NIFTY 500',
     'YUKEN': 'NIFTY 500',
     'GOKEX': 'NIFTY 500',
+    'SHRIRAMFIN': 'NIFTY 500',
     'ELECTHERM': 'NIFTY 500',
+    'INDUSINDBK': 'NIFTY 500',
     'CENTURYPLY': 'NIFTY 500',
     'WHEELS': 'NIFTY 500',
     'PASHUPATI': 'NIFTY 500',
@@ -506,10 +634,14 @@ STOCK_INDEX_MAPPING = {
     'INDNIPPON': 'NIFTY 500',
     'TINNARUBR': 'NIFTY 500',
     'WELCORP': 'NIFTY 500',
+    'INDIANB': 'NIFTY 500',
     'SENORES': 'NIFTY 500',
+    'JSL': 'NIFTY 500',
     'WINDLAS': 'NIFTY 500',
     'CNL': 'NIFTY 500',
     'JKLAKSHMI': 'NIFTY 500',
+    'TITAGARH': 'NIFTY 500',
+    'HDFCLIFE': 'NIFTY 500',
     'KRN': 'NIFTY 500',
     'PROTEAN': 'NIFTY 500',
     'ALBERTDAVD': 'NIFTY 500',
@@ -520,15 +652,18 @@ STOCK_INDEX_MAPPING = {
     '63MOONS': 'NIFTY 500',
     'VMART': 'NIFTY 500',
     'BIL': 'NIFTY 500',
+    'TATACHEM': 'NIFTY 500',
     'NELCO': 'NIFTY 500',
     'HGINFRA': 'NIFTY 500',
     'DECCANCE': 'NIFTY 500',
     'MANGLMCEM': 'NIFTY 500',
+    'CAMS': 'NIFTY 500',
     'GALAPREC': 'NIFTY 500',
     'ABSLAMC': 'NIFTY 500',
     'AEGISLOG': 'NIFTY 500',
     'GANDHITUBE': 'NIFTY 500',
     'RPSGVENT': 'NIFTY 500',
+    'UPL': 'NIFTY 500',
     'CHOICEIN': 'NIFTY 500',
     'TEMBO': 'NIFTY 500',
     'ASHAPURMIN': 'NIFTY 500',
@@ -540,7 +675,9 @@ STOCK_INDEX_MAPPING = {
     'KSB': 'NIFTY 500',
     'ZENSARTECH': 'NIFTY 500',
     'KRSNAA': 'NIFTY 500',
+    'INDHOTEL': 'NIFTY 500',
     'BIKAJI': 'NIFTY 500',
+    'MARICO': 'NIFTY 500',
     'SPAL': 'NIFTY 500',
     'CONTROLPR': 'NIFTY 500',
     'AGI': 'NIFTY 500',
@@ -565,6 +702,7 @@ STOCK_INDEX_MAPPING = {
     'INSECTICID': 'NIFTY 500',
     'YATHARTH': 'NIFTY 500',
     'ANTHEM': 'NIFTY 500',
+    'DLF': 'NIFTY 500',
     'SUDEEPPHRM': 'NIFTY 500',
     'SALZERELEC': 'NIFTY 500',
     'JUBLINGREA': 'NIFTY 500',
@@ -576,19 +714,24 @@ STOCK_INDEX_MAPPING = {
     'AGARIND': 'NIFTY 500',
     'FAIRCHEMOR': 'NIFTY 500',
     'ROUTE': 'NIFTY 500',
+    'IRCTC': 'NIFTY 500',
     'SUNDRMBRAK': 'NIFTY 500',
     'ROSSTECH': 'NIFTY 500',
     'GARFIBRES': 'NIFTY 500',
     'PARAS': 'NIFTY 500',
+    'CGPOWER': 'NIFTY 500',
     'KIMS': 'NIFTY 500',
     'RATEGAIN': 'NIFTY 500',
     'KALYANIFRG': 'NIFTY 500',
+    'TATATECH': 'NIFTY 500',
     'RAMCOSYS': 'NIFTY 500',
     'SPLPETRO': 'NIFTY 500',
     'BLACKBUCK': 'NIFTY 500',
     'SHAKTIPUMP': 'NIFTY 500',
     'VARROC': 'NIFTY 500',
     'SIYSIL': 'NIFTY 500',
+    'ICICIPRULI': 'NIFTY 500',
+    'SYNGENE': 'NIFTY 500',
     'EUREKAFORB': 'NIFTY 500',
     'ATHERENERG': 'NIFTY 500',
     'TTKPRESTIG': 'NIFTY 500',
@@ -611,6 +754,7 @@ STOCK_INDEX_MAPPING = {
     'MANYAVAR': 'NIFTY 500',
     'ARVSMART': 'NIFTY 500',
     'WEWORK': 'NIFTY 500',
+    'ATGL': 'NIFTY 500',
     'DIVGIITTS': 'NIFTY 500',
     'GALLANTT': 'NIFTY 500',
     'GODREJAGRO': 'NIFTY 500',
@@ -618,18 +762,23 @@ STOCK_INDEX_MAPPING = {
     'ROSSARI': 'NIFTY 500',
     'MINDACORP': 'NIFTY 500',
     'TRANSRAILL': 'NIFTY 500',
+    'JUBLFOOD': 'NIFTY 500',
+    'IIFL': 'NIFTY 500',
     'PAUSHAKLTD': 'NIFTY 500',
     'SFL': 'NIFTY 500',
     'GHCL': 'NIFTY 500',
+    'GRANULES': 'NIFTY 500',
     'MOLDTKPAC': 'NIFTY 500',
     'CELLO': 'NIFTY 500',
     'JBMA': 'NIFTY 500',
     'FIVESTAR': 'NIFTY 500',
+    'PGEL': 'NIFTY 500',
     'TCIEXP': 'NIFTY 500',
     'NAVA': 'NIFTY 500',
     'JKIL': 'NIFTY 500',
     'SRM': 'NIFTY 500',
     'SUNTV': 'NIFTY 500',
+    'HINDZINC': 'NIFTY 500',
     'KIRIINDUS': 'NIFTY 500',
     'SANDHAR': 'NIFTY 500',
     'MAHSEAMLES': 'NIFTY 500',
@@ -642,10 +791,12 @@ STOCK_INDEX_MAPPING = {
     'WESTLIFE': 'NIFTY 500',
     'ANANTRAJ': 'NIFTY 500',
     'MARATHON': 'NIFTY 500',
+    'AMBUJACEM': 'NIFTY 500',
     'MATRIMONY': 'NIFTY 500',
     'TIPSMUSIC': 'NIFTY 500',
     'BORORENEW': 'NIFTY 500',
     'STUDDS': 'NIFTY 500',
+    'VEDL': 'NIFTY 500',
     'WONDERLA': 'NIFTY 500',
     'CARRARO': 'NIFTY 500',
     'GRAPHITE': 'NIFTY 500',
@@ -653,10 +804,12 @@ STOCK_INDEX_MAPPING = {
     'EMAMILTD': 'NIFTY 500',
     'RUSTOMJEE': 'NIFTY 500',
     'OPTIEMUS': 'NIFTY 500',
+    'PATANJALI': 'NIFTY 500',
     'COHANCE': 'NIFTY 500',
     'HEG': 'NIFTY 500',
     'HNDFDS': 'NIFTY 500',
     'TRITURBINE': 'NIFTY 500',
+    'LICHSGFIN': 'NIFTY 500',
     'SGIL': 'NIFTY 500',
     'OSWALPUMPS': 'NIFTY 500',
     'STEL': 'NIFTY 500',
@@ -681,13 +834,16 @@ STOCK_INDEX_MAPPING = {
     'MAGADSUGAR': 'NIFTY 500',
     'AGARWALEYE': 'NIFTY 500',
     'JINDRILL': 'NIFTY 500',
+    'CONCOR': 'NIFTY 500',
     'PREMEXPLN': 'NIFTY 500',
     'ASAL': 'NIFTY 500',
     'VISHNU': 'NIFTY 500',
+    'DABUR': 'NIFTY 500',
     'LATENTVIEW': 'NIFTY 500',
     'JINDALPOLY': 'NIFTY 500',
     'AWFIS': 'NIFTY 500',
     'ARVINDFASN': 'NIFTY 500',
+    'SONACOMS': 'NIFTY 500',
     'SRHHYPOLTD': 'NIFTY 500',
     'GNFC': 'NIFTY 500',
     'HAPPSTMNDS': 'NIFTY 500',
@@ -701,7 +857,10 @@ STOCK_INDEX_MAPPING = {
     'RAYMONDREL': 'NIFTY 500',
     'ELECON': 'NIFTY 500',
     'MANORG': 'NIFTY 500',
+    'JSWENERGY': 'NIFTY 500',
+    'VBL': 'NIFTY 500',
     'TEJASNET': 'NIFTY 500',
+    'KALYANKJIL': 'NIFTY 500',
     'VESUVIUS': 'NIFTY 500',
     'BAJAJELEC': 'NIFTY 500',
     'NRAIL': 'NIFTY 500',
@@ -725,6 +884,7 @@ STOCK_INDEX_MAPPING = {
     'CHEMFAB': 'NIFTY 500',
     'HLEGLAS': 'NIFTY 500',
     'TSFINV': 'NIFTY 500',
+    'HINDPETRO': 'NIFTY 500',
     'FAZE3Q': 'NIFTY 500',
     'SUMICHEM': 'NIFTY 500',
     'SWANCORP': 'NIFTY 500',
@@ -733,6 +893,7 @@ STOCK_INDEX_MAPPING = {
     'TI': 'NIFTY 500',
     'RAYMOND': 'NIFTY 500',
     'SBCL': 'NIFTY 500',
+    'POONAWALLA': 'NIFTY 500',
     'GRMOVER': 'NIFTY 500',
     'SANATHAN': 'NIFTY 500',
     'CENTENKA': 'NIFTY 500',
@@ -778,12 +939,14 @@ STOCK_INDEX_MAPPING = {
     'CEWATER': 'NIFTY 500',
     'FDC': 'NIFTY 500',
     'SWIGGY': 'NIFTY 500',
+    'INDUSTOWER': 'NIFTY 500',
     'ABCOTS': 'NIFTY 500',
     'INDIACEM': 'NIFTY 500',
     'GENESYS': 'NIFTY 500',
     'EMSLIMITED': 'NIFTY 500',
     'BAJAJHCARE': 'NIFTY 500',
     'INDIANHUME': 'NIFTY 500',
+    'DELHIVERY': 'NIFTY 500',
     'BFINVEST': 'NIFTY 500',
     'NINSYS': 'NIFTY 500',
     'MBAPL': 'NIFTY 500',
@@ -794,6 +957,7 @@ STOCK_INDEX_MAPPING = {
     'LENSKART': 'NIFTY 500',
     'MEDICAMEQ': 'NIFTY 500',
     'RELAXO': 'NIFTY 500',
+    'OIL': 'NIFTY 500',
     'NIITMTS': 'NIFTY 500',
     'RSYSTEMS': 'NIFTY 500',
     'REPCOHOME': 'NIFTY 500',
@@ -802,6 +966,7 @@ STOCK_INDEX_MAPPING = {
     'RISHABH': 'NIFTY 500',
     'AARTISURF': 'NIFTY 500',
     'CIEINDIA': 'NIFTY 500',
+    'ITC': 'NIFTY 500',
     'AFCONS': 'NIFTY 500',
     'THELEELA': 'NIFTY 500',
     'ANTELOPUS': 'NIFTY 500',
@@ -814,22 +979,27 @@ STOCK_INDEX_MAPPING = {
     'CSBBANK': 'NIFTY 500',
     'KRBL': 'NIFTY 500',
     'GUJTHEM': 'NIFTY 500',
+    'BEL': 'NIFTY 500',
     'BELLACASA': 'NIFTY 500',
+    'BIOCON': 'NIFTY 500',
     'TAJGVK': 'NIFTY 500',
     'SGFIN': 'NIFTY 500',
     'KOLTEPATIL': 'NIFTY 500',
     'SHREEPUSHK': 'NIFTY 500',
+    'COALINDIA': 'NIFTY 500',
     'ROHLTD': 'NIFTY 500',
     'JAINREC': 'NIFTY 500',
     'AVADHSUGAR': 'NIFTY 500',
     'GICRE': 'NIFTY 500',
     'HINDCOPPER': 'NIFTY 500',
     'LTFOODS': 'NIFTY 500',
+    'TATAPOWER': 'NIFTY 500',
     'DOLPHIN': 'NIFTY 500',
     'EIHOTEL': 'NIFTY 500',
     'MBEL': 'NIFTY 500',
     'SAATVIKGL': 'NIFTY 500',
     'SHIVALIK': 'NIFTY 500',
+    'EXIDEIND': 'NIFTY 500',
     'TMCV': 'NIFTY 500',
     'HARSHA': 'NIFTY 500',
     'SOTL': 'NIFTY 500',
@@ -838,9 +1008,11 @@ STOCK_INDEX_MAPPING = {
     'MEIL': 'NIFTY 500',
     'JGCHEM': 'NIFTY 500',
     'SAREGAMA': 'NIFTY 500',
+    'BPCL': 'NIFTY 500',
     'JKPAPER': 'NIFTY 500',
     'BESTAGRO': 'NIFTY 500',
     'PANACEABIO': 'NIFTY 500',
+    'ABCAPITAL': 'NIFTY 500',
     'PDSL': 'NIFTY 500',
     'CREST': 'NIFTY 500',
     'MMFL': 'NIFTY 500',
@@ -866,6 +1038,8 @@ STOCK_INDEX_MAPPING = {
     'NUVOCO': 'NIFTY 500',
     'KIOCL': 'NIFTY 500',
     'RPTECH': 'NIFTY 500',
+    'RECLTD': 'NIFTY 500',
+    'PFC': 'NIFTY 500',
     'ORIENTTECH': 'NIFTY 500',
     'GODIGIT': 'NIFTY 500',
     'KILITCH': 'NIFTY 500',
@@ -880,6 +1054,7 @@ STOCK_INDEX_MAPPING = {
     'RAILTEL': 'NIFTY 500',
     'ASIANHOTNR': 'NIFTY 500',
     'MOIL': 'NIFTY 500',
+    'NTPC': 'NIFTY 500',
     'SIS': 'NIFTY 500',
     'EVEREADY': 'NIFTY 500',
     'TATACAP': 'NIFTY 500',
@@ -904,6 +1079,7 @@ STOCK_INDEX_MAPPING = {
     'KEYFINSERV': 'NIFTY 500',
     'MHRIL': 'NIFTY 500',
     'DIFFNKG': 'NIFTY 500',
+    'RVNL': 'NIFTY 500',
     'GOPAL': 'NIFTY 500',
     'PCBL': 'NIFTY 500',
     'GVPIL': 'NIFTY 500',
@@ -911,6 +1087,8 @@ STOCK_INDEX_MAPPING = {
     'ADVENZYMES': 'NIFTY 500',
     'SEMAC': 'NIFTY 500',
     '5PAISA': 'NIFTY 500',
+    'LTF': 'NIFTY 500',
+    'RBLBANK': 'NIFTY 500',
     'ZODIAC': 'NIFTY 500',
     'SANGHVIMOV': 'NIFTY 500',
     'ITI': 'NIFTY 500',
@@ -923,6 +1101,7 @@ STOCK_INDEX_MAPPING = {
     'TRF': 'NIFTY 500',
     'EUROPRATIK': 'NIFTY 500',
     'SASTASUNDR': 'NIFTY 500',
+    'JIOFIN': 'NIFTY 500',
     'MIDHANI': 'NIFTY 500',
     'APOLLOPIPE': 'NIFTY 500',
     'SHIVAUM': 'NIFTY 500',
@@ -931,6 +1110,7 @@ STOCK_INDEX_MAPPING = {
     'FLAIR': 'NIFTY 500',
     'CRAMC': 'NIFTY 500',
     'KAPSTON': 'NIFTY 500',
+    'ETERNAL': 'NIFTY 500',
     'DALMIASUG': 'NIFTY 500',
     'NURECA': 'NIFTY 500',
     'ASIANENE': 'NIFTY 500',
@@ -946,12 +1126,15 @@ STOCK_INDEX_MAPPING = {
     'GSPL': 'NIFTY 500',
     'VSSL': 'NIFTY 500',
     'KSOLVES': 'NIFTY 500',
+    'MANAPPURAM': 'NIFTY 500',
     'SOLARWORLD': 'NIFTY 500',
     'ICIL': 'NIFTY 500',
+    'BHEL': 'NIFTY 500',
     'IVALUE': 'NIFTY 500',
     'SALONA': 'NIFTY 500',
     'NRBBEARING': 'NIFTY 500',
     'S&SPOWER': 'NIFTY 500',
+    'BANKBARODA': 'NIFTY 500',
     'OAL': 'NIFTY 500',
     'SCPL': 'NIFTY 500',
     'DDEVPLSTIK': 'NIFTY 500',
@@ -969,6 +1152,7 @@ STOCK_INDEX_MAPPING = {
     'TEAMGTY': 'NIFTY 500',
     'LIBERTSHOE': 'NIFTY 500',
     'EBGNG': 'NIFTY 500',
+    'NATIONALUM': 'NIFTY 500',
     'MUTHOOTCAP': 'NIFTY 500',
     'ONWARDTEC': 'NIFTY 500',
     'WINDMACHIN': 'NIFTY 500',
@@ -991,6 +1175,7 @@ STOCK_INDEX_MAPPING = {
     'MWL': 'NIFTY 500',
     'VRLLOG': 'NIFTY 500',
     'ORIENTBELL': 'NIFTY 500',
+    'PETRONET': 'NIFTY 500',
     'FINOPB': 'NIFTY 500',
     'SRGHFL': 'NIFTY 500',
     'QUADFUTURE': 'NIFTY 500',
@@ -1001,6 +1186,7 @@ STOCK_INDEX_MAPPING = {
     'APEX': 'NIFTY 500',
     'AGIIL': 'NIFTY 500',
     'SURAJEST': 'NIFTY 500',
+    'POWERGRID': 'NIFTY 500',
     'RALLIS': 'NIFTY 500',
     'CAMPUS': 'NIFTY 500',
     'CAPITALSFB': 'NIFTY 500',
@@ -1009,10 +1195,12 @@ STOCK_INDEX_MAPPING = {
     'HONASA': 'NIFTY 500',
     'CHEMPLASTS': 'NIFTY 500',
     'JUNIPER': 'NIFTY 500',
+    'FEDERALBNK': 'NIFTY 500',
     'SURYAROSNI': 'NIFTY 500',
     'DMCC': 'NIFTY 500',
     'JWL': 'NIFTY 500',
     'SURAJLTD': 'NIFTY 500',
+    'WIPRO': 'NIFTY 500',
     'NORTHARC': 'NIFTY 500',
     'NAHARPOLY': 'NIFTY 500',
     'CANTABIL': 'NIFTY 500',
@@ -1024,6 +1212,7 @@ STOCK_INDEX_MAPPING = {
     'PODDARMENT': 'NIFTY 500',
     'REFEX': 'NIFTY 500',
     'PNCINFRA': 'NIFTY 500',
+    'CROMPTON': 'NIFTY 500',
     'BAJAJCON': 'NIFTY 500',
     'UTTAMSUGAR': 'NIFTY 500',
     'GODAVARIB': 'NIFTY 500',
@@ -1033,6 +1222,7 @@ STOCK_INDEX_MAPPING = {
     'SUNFLAG': 'NIFTY 500',
     'MMP': 'NIFTY 500',
     'PPL': 'NIFTY 500',
+    'NYKAA': 'NIFTY 500',
     'DELPHIFX': 'NIFTY 500',
     'ASAHISONG': 'NIFTY 500',
     'SAHYADRI': 'NIFTY 500',
@@ -1060,6 +1250,7 @@ STOCK_INDEX_MAPPING = {
     'GPIL': 'NIFTY 500',
     'SAPPHIRE': 'NIFTY 500',
     'GREENPANEL': 'NIFTY 500',
+    'ONGC': 'NIFTY 500',
     'DHARMAJ': 'NIFTY 500',
     'MOBIKWIK': 'NIFTY 500',
     'WANBURY': 'NIFTY 500',
@@ -1101,6 +1292,7 @@ STOCK_INDEX_MAPPING = {
     'EPL': 'NIFTY 500',
     'SANDUMA': 'NIFTY 500',
     'SULA': 'NIFTY 500',
+    'HUDCO': 'NIFTY 500',
     'LOYALTEX': 'NIFTY 500',
     'SAGCEM': 'NIFTY 500',
     'HUHTAMAKI': 'NIFTY 500',
@@ -1162,6 +1354,7 @@ STOCK_INDEX_MAPPING = {
     'SSWL': 'NIFTY 500',
     'GPPL': 'NIFTY 500',
     'TIMETECHNO': 'NIFTY 500',
+    'IGL': 'NIFTY 500',
     'PRABHA': 'NIFTY 500',
     'CORDSCABLE': 'NIFTY 500',
     'ORBTEXP': 'NIFTY 500',
@@ -1194,6 +1387,7 @@ STOCK_INDEX_MAPPING = {
     'MUTHOOTMF': 'NIFTY 500',
     'AURUM': 'NIFTY 500',
     'AMNPLST': 'NIFTY 500',
+    'PPLPHARMA': 'NIFTY 500',
     'MANCREDIT': 'NIFTY 500',
     'LORDSCHLO': 'NIFTY 500',
     'SPMLINFRA': 'NIFTY 500',
@@ -1202,6 +1396,7 @@ STOCK_INDEX_MAPPING = {
     'UDS': 'NIFTY 500',
     'GSFC': 'NIFTY 500',
     'NIACL': 'NIFTY 500',
+    'TATASTEEL': 'NIFTY 500',
     'IITL': 'NIFTY 500',
     'WEL': 'NIFTY 500',
     'DCBBANK': 'NIFTY 500',
@@ -1209,8 +1404,10 @@ STOCK_INDEX_MAPPING = {
     'UGROCAP': 'NIFTY 500',
     'LXCHEM': 'NIFTY 500',
     'SUVEN': 'NIFTY 500',
+    'GAIL': 'NIFTY 500',
     'ELIN': 'NIFTY 500',
     'MARKOLINES': 'NIFTY 500',
+    'CESC': 'NIFTY 500',
     'IPL': 'NIFTY 500',
     'HITECHCORP': 'NIFTY 500',
     'PYRAMID': 'NIFTY 500',
@@ -1229,7 +1426,9 @@ STOCK_INDEX_MAPPING = {
     'CHEMBOND': 'NIFTY 500',
     'TBZ': 'NIFTY 500',
     'DCMSRIND': 'NIFTY 500',
+    'ASHOKLEY': 'NIFTY 500',
     'CAMLINFINE': 'NIFTY 500',
+    'IOC': 'NIFTY 500',
     'PLASTIBLEN': 'NIFTY 500',
     'LEMONTREE': 'NIFTY 500',
     'RUPA': 'NIFTY 500',
@@ -1241,6 +1440,7 @@ STOCK_INDEX_MAPPING = {
     'AYMSYNTEX': 'NIFTY 500',
     'JINDALSAW': 'NIFTY 500',
     'STARPAPER': 'NIFTY 500',
+    'NCC': 'NIFTY 500',
     'SCHAND': 'NIFTY 500',
     'CHEMBONDCH': 'NIFTY 500',
     'MOLDTECH': 'NIFTY 500',
@@ -1266,10 +1466,12 @@ STOCK_INDEX_MAPPING = {
     'WIPL': 'NIFTY 500',
     'RSWM': 'NIFTY 500',
     'NATHBIOGEN': 'NIFTY 500',
+    'UNIONBANK': 'NIFTY 500',
     'AVANTEL': 'NIFTY 500',
     'HINDOILEXP': 'NIFTY 500',
     'KALAMANDIR': 'NIFTY 500',
     'VGL': 'NIFTY 500',
+    'BANDHANBNK': 'NIFTY 500',
     'SAMMAANCAP': 'NIFTY 500',
     'MRPL': 'NIFTY 500',
     'RACE': 'NIFTY 500',
@@ -1279,6 +1481,7 @@ STOCK_INDEX_MAPPING = {
     'IVP': 'NIFTY 500',
     'SUPERHOUSE': 'NIFTY 500',
     'AEQUS': 'NIFTY 500',
+    'CANBK': 'NIFTY 500',
     'JMFINANCIL': 'NIFTY 500',
     'TARC': 'NIFTY 500',
     'KNRCON': 'NIFTY 500',
@@ -1288,6 +1491,7 @@ STOCK_INDEX_MAPPING = {
     'BLISSGVS': 'NIFTY 500',
     'SATIN': 'NIFTY 500',
     'JTEKTINDIA': 'NIFTY 500',
+    'IEX': 'NIFTY 500',
     'ARKADE': 'NIFTY 500',
     'TNPL': 'NIFTY 500',
     'FEDFINA': 'NIFTY 500',
@@ -1295,6 +1499,7 @@ STOCK_INDEX_MAPPING = {
     'KRONOX': 'NIFTY 500',
     'WORTHPERI': 'NIFTY 500',
     'GEMAROMA': 'NIFTY 500',
+    'BANKINDIA': 'NIFTY 500',
     'NAVNETEDUL': 'NIFTY 500',
     'RBZJEWEL': 'NIFTY 500',
     'DIACABS': 'NIFTY 500',
@@ -1311,6 +1516,7 @@ STOCK_INDEX_MAPPING = {
     'SURYODAY': 'NIFTY 500',
     'MUKANDLTD': 'NIFTY 500',
     'SPARC': 'NIFTY 500',
+    'IREDA': 'NIFTY 500',
     'GULPOLY': 'NIFTY 500',
     'MONEYBOXX': 'NIFTY 500',
     'PWL': 'NIFTY 500',
@@ -1330,6 +1536,7 @@ STOCK_INDEX_MAPPING = {
     'SOMICONVEY': 'NIFTY 500',
     'HPIL': 'NIFTY 500',
     'PARKHOTELS': 'NIFTY 500',
+    'SAIL': 'NIFTY 500',
     'LAXMIINDIA': 'NIFTY 500',
     'BOMDYEING': 'NIFTY 500',
     'MANINFRA': 'NIFTY 500',
@@ -1354,6 +1561,7 @@ STOCK_INDEX_MAPPING = {
     'ARISINFRA': 'NIFTY 500',
     'JAMNAAUTO': 'NIFTY 500',
     'GANDHAR': 'NIFTY 500',
+    'INOXWIND': 'NIFTY 500',
     'LAMBODHARA': 'NIFTY 500',
     'MUNJALSHOW': 'NIFTY 500',
     'REDTAPE': 'NIFTY 500',
@@ -1366,6 +1574,7 @@ STOCK_INDEX_MAPPING = {
     'RNBDENIMS': 'NIFTY 500',
     'ADVANCE': 'NIFTY 500',
     'WCIL': 'NIFTY 500',
+    'MOTHERSON': 'NIFTY 500',
     'JSWCEMENT': 'NIFTY 500',
     'REPL': 'NIFTY 500',
     'RUCHIRA': 'NIFTY 500',
@@ -1377,6 +1586,7 @@ STOCK_INDEX_MAPPING = {
     'INDOAMIN': 'NIFTY 500',
     'RICOAUTO': 'NIFTY 500',
     'REMSONSIND': 'NIFTY 500',
+    'PNB': 'NIFTY 500',
     'GAEL': 'NIFTY 500',
     'SECMARK': 'NIFTY 500',
     'HIMATSEIDE': 'NIFTY 500',
@@ -1388,6 +1598,7 @@ STOCK_INDEX_MAPPING = {
     'AVROIND': 'NIFTY 500',
     'CPCAP': 'NIFTY 500',
     'BANSWRAS': 'NIFTY 500',
+    'IRFC': 'NIFTY 500',
     'RKSWAMY': 'NIFTY 500',
     'SHANKARA': 'NIFTY 500',
     'TOKYOPLAST': 'NIFTY 500',
@@ -1396,6 +1607,7 @@ STOCK_INDEX_MAPPING = {
     'EXICOM': 'NIFTY 500',
     'MUFIN': 'NIFTY 500',
     'EMIL': 'NIFTY 500',
+    'NBCC': 'NIFTY 500',
     'TVSSCS': 'NIFTY 500',
     'NELCAST': 'NIFTY 500',
     'AUSOMENT': 'NIFTY 500',
@@ -1416,6 +1628,7 @@ STOCK_INDEX_MAPPING = {
     'AMANTA': 'NIFTY 500',
     'SBFC': 'NIFTY 500',
     'PAKKA': 'NIFTY 500',
+    'GMRAIRPORT': 'NIFTY 500',
     'TNPETRO': 'NIFTY 500',
     'TOUCHWOOD': 'NIFTY 500',
     'AIROLAM': 'NIFTY 500',
@@ -1499,6 +1712,7 @@ STOCK_INDEX_MAPPING = {
     'KHAICHEM': 'NIFTY 500',
     'LOVABLE': 'NIFTY 500',
     'CLEDUCATE': 'NIFTY 500',
+    'IDFCFIRSTB': 'NIFTY 500',
     'XCHANGING': 'NIFTY 500',
     'NDTV': 'NIFTY 500',
     'ALKALI': 'NIFTY 500',
@@ -1518,9 +1732,12 @@ STOCK_INDEX_MAPPING = {
     'GANESHBE': 'NIFTY 500',
     'ADL': 'NIFTY 500',
     'JMA': 'NIFTY 500',
+    'NMDC': 'NIFTY 500',
     'LYKALABS': 'NIFTY 500',
+    'ABFRL': 'NIFTY 500',
     'UFO': 'NIFTY 500',
     'ORIENTLTD': 'NIFTY 500',
+    'NHPC': 'NIFTY 500',
     'ANDHRSUGAR': 'NIFTY 500',
     'KANORICHEM': 'NIFTY 500',
     'TARACHAND': 'NIFTY 500',
@@ -1539,6 +1756,7 @@ STOCK_INDEX_MAPPING = {
     'JAYNECOIND': 'NIFTY 500',
     'KOTHARIPRO': 'NIFTY 500',
     'EMBDL': 'NIFTY 500',
+    'SJVN': 'NIFTY 500',
     'GHCLTEXTIL': 'NIFTY 500',
     'REGAAL': 'NIFTY 500',
     'SILGO': 'NIFTY 500',
@@ -1560,6 +1778,7 @@ STOCK_INDEX_MAPPING = {
     'VALIANTLAB': 'NIFTY 500',
     'AVTNPL': 'NIFTY 500',
     'TPLPLASTEH': 'NIFTY 500',
+    'HFCL': 'NIFTY 500',
     'TFCILTD': 'NIFTY 500',
     'VISAKAIND': 'NIFTY 500',
     'BIGBLOC': 'NIFTY 500',
@@ -1613,6 +1832,7 @@ STOCK_INDEX_MAPPING = {
     'RKEC': 'NIFTY 500',
     'ROSSELLIND': 'NIFTY 500',
     'VMSTMT': 'NIFTY 500',
+    'SUZLON': 'NIFTY 500',
     'UJJIVANSFB': 'NIFTY 500',
     'FILATEX': 'NIFTY 500',
     'ELGIRUBCO': 'NIFTY 500',
@@ -1634,6 +1854,7 @@ STOCK_INDEX_MAPPING = {
     'ROML': 'NIFTY 500',
     'TEXMOPIPES': 'NIFTY 500'
 }
+
 
 # -----------------------------
 # Small utils
@@ -1659,6 +1880,12 @@ def _pick_field(fieldnames: List[str], candidates: List[str]) -> Optional[str]:
         if c.lower() in lower_map:
             return lower_map[c.lower()]
     return None
+
+# ✅ NEW: PDH-PDL gap calculator
+def _pdh_pdl_gap_pct(pdh: float, pdl: float) -> float:
+    if pdl <= 0:
+        return 999.0
+    return ((pdh - pdl) / pdl) * 100.0
 
 
 # -----------------------------
@@ -1962,6 +2189,16 @@ async def _fetch_one(
             else:
                 last_completed = records[-1]
 
+            # ✅ PDH/PDL
+            pdh = _safe_float(last_completed.get("high", 0.0), 0.0)
+            pdl = _safe_float(last_completed.get("low", 0.0), 0.0)
+
+            # ✅ NEW FILTER: PDH-PDL gap must be <= MAX_PDH_PDL_GAP_PCT
+            gap_pct = _pdh_pdl_gap_pct(pdh, pdl)
+            if gap_pct > MAX_PDH_PDL_GAP_PCT:
+                return (int(security_id), symbol, "FILTERED", 0.0, None)
+
+            # ✅ SMA filter
             sma = _compute_sma_from_records(records)
             if sma < MIN_VOL_SMA:
                 return (int(security_id), symbol, "FILTERED", sma, None)
@@ -1969,8 +2206,9 @@ async def _fetch_one(
             market_data = {
                 "symbol": symbol,
                 "sma": float(sma),
-                "pdh": _safe_float(last_completed.get("high", 0.0), 0.0),
-                "pdl": _safe_float(last_completed.get("low", 0.0), 0.0),
+                "pdh": float(pdh),
+                "pdl": float(pdl),
+                "pdh_pdl_gap_pct": round(float(gap_pct), 3),  # ✅ stored for debugging/UI
                 "prev_close": _safe_float(last_completed.get("close", 0.0), 0.0),
                 "sync_time": _now_ist().strftime("%Y-%m-%d %H:%M:%S"),
             }
@@ -2036,7 +2274,6 @@ async def _load_dhan_creds() -> Tuple[str, str]:
     if client_id and access_token:
         return client_id, access_token
 
-    # Env fallback (useful for first-time setup / local testing)
     env_client = (os.getenv("DHAN_CLIENT_ID") or os.getenv("DHAN_API_KEY") or "").strip()
     env_token = (os.getenv("DHAN_ACCESS_TOKEN") or os.getenv("DHAN_API_SECRET") or "").strip()
 
@@ -2050,21 +2287,19 @@ async def _load_dhan_creds() -> Tuple[str, str]:
 # Main sync
 # -----------------------------
 async def run_sync() -> None:
-    logger.info("Starting DHAN Async Market Data Sync (daily candles + SMA filter)...")
+    logger.info("Starting DHAN Async Market Data Sync (daily candles + filters)...")
     logger.info(
         f"Tuning: MIN_VOL_SMA={MIN_VOL_SMA} | CONCURRENCY={MAX_CONCURRENCY} | "
         f"MIN_REQ_INTERVAL_SEC={MIN_REQ_INTERVAL_SEC:.2f} | LOOKBACK={HIST_LOOKBACK_DAYS} | "
-        f"KEEP_OLD_ON_ERROR={KEEP_OLD_ON_ERROR}"
+        f"KEEP_OLD_ON_ERROR={KEEP_OLD_ON_ERROR} | MAX_PDH_PDL_GAP_PCT={MAX_PDH_PDL_GAP_PCT}"
     )
 
     if not _has_redis_url():
-        # This is the exact issue you saw on Windows.
         logger.error("❌ REDIS_URL not found (this script writes to Redis).")
         logger.error("If running on Heroku dyno: REDIS_URL should exist automatically.")
         logger.error("If running locally: set REDIS_URL (copy from: heroku config:get REDIS_URL -a <app>)")
         return
     else:
-        # show safe redacted info
         url = os.getenv("REDIS_TLS_URL") or os.getenv("REDIS_URL") or os.getenv("REDISCLOUD_URL") or ""
         logger.info(f"Redis URL detected: {_redact_redis_url(url)}")
 
@@ -2080,7 +2315,6 @@ async def run_sync() -> None:
         return
 
     try:
-        # 1) Build securityId mapping for our universe
         sym_to_sid = await _download_symbol_to_security_id_map(access_token)
 
         target: List[Tuple[int, str]] = []
@@ -2103,7 +2337,6 @@ async def run_sync() -> None:
 
         sem = asyncio.Semaphore(MAX_CONCURRENCY)
 
-        # 2) Parallel daily historical fetch (with live progress)
         tasks = [
             asyncio.create_task(_fetch_one(access_token, str(sec_id), sym, sem))
             for (sec_id, sym) in target
@@ -2131,16 +2364,13 @@ async def run_sync() -> None:
             if done % PROGRESS_EVERY == 0 or done == len(tasks):
                 logger.info(f"Progress {done}/{len(tasks)} | kept={kept} | filtered={filtered} | errors={failed}")
 
-        # 3) Persist + universe list
         eligible_tokens, eligible_symbols = await _persist_results(results)
         await TradeControl.save_subscribe_universe(eligible_tokens, eligible_symbols)
         await TradeControl.set_last_sync()
 
-        # 4) Summary
-        logger.info(f"SUCCESS: eligible={len(eligible_tokens)} (SMA >= {MIN_VOL_SMA}) | filtered={filtered} | errors={failed}")
+        logger.info(f"SUCCESS: eligible={len(eligible_tokens)} | filtered={filtered} | errors={failed}")
         logger.info(f"Universe tokens saved to Redis: nexus:universe:tokens (count={len(eligible_tokens)})")
 
-        # 5) Optional top by SMA
         if os.getenv("SYNC_PRINT_TOP", "1") == "1":
             ok_rows = [(sym, sma) for (_tid, sym, status, sma, _md) in results if status == "OK"]
             ok_rows.sort(key=lambda x: x[1], reverse=True)
@@ -2162,7 +2392,7 @@ def _apply_cli_overrides() -> None:
     """
     global MIN_VOL_SMA, MAX_CONCURRENCY, MIN_REQ_INTERVAL_SEC, REQ_SLEEP, HIST_LOOKBACK_DAYS
     global PROGRESS_EVERY, SYNC_LIMIT_SYMBOLS, KEEP_OLD_ON_ERROR, MAX_RETRIES, BACKOFF_BASE, BACKOFF_MAX
-    global DHAN_BASE
+    global DHAN_BASE, MAX_PDH_PDL_GAP_PCT
 
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--dotenv", default=".env", help="Path to .env file (default: .env)")
@@ -2183,6 +2413,9 @@ def _apply_cli_overrides() -> None:
     ap.add_argument("--backoff-base", type=float, default=None)
     ap.add_argument("--backoff-max", type=float, default=None)
     ap.add_argument("--dhan-base", default=None)
+
+    # ✅ NEW CLI override
+    ap.add_argument("--max-gap-pct", type=float, default=None, help="Max PDH-PDL gap percent (default env MAX_PDH_PDL_GAP_PCT or 2.0)")
 
     args = ap.parse_args()
 
@@ -2223,7 +2456,9 @@ def _apply_cli_overrides() -> None:
     if args.dhan_base:
         DHAN_BASE = str(args.dhan_base).strip()
 
-    # Rebuild rate limiter if MIN_REQ_INTERVAL_SEC changed
+    if args.max_gap_pct is not None:
+        MAX_PDH_PDL_GAP_PCT = float(args.max_gap_pct)
+
     global _RATE
     _RATE = _GlobalRateLimiter(MIN_REQ_INTERVAL_SEC)
 
